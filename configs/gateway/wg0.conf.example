@@ -1,0 +1,28 @@
+# =====================================================================
+# WireGuard Server Configuration (/etc/wireguard/wg0.conf) on lab-gw
+# Copy to /etc/wireguard/wg0.conf with chmod 600 and replace placeholders
+# =====================================================================
+[Interface]
+Address = 10.10.30.1/24
+ListenPort = 51820
+PrivateKey = <SERVER_PRIVATE_KEY>
+
+[Peer]
+# Admin workstation (split-tunnel client)
+PublicKey = <CLIENT_PUBLIC_KEY>
+AllowedIPs = 10.10.30.2/32
+
+# =====================================================================
+# WireGuard Split-Tunnel Client Profile (Windows / macOS / Mobile)
+# Only traffic destined for 10.10.20.0/24 and 10.10.30.0/24 enters VPN
+# =====================================================================
+# [Interface]
+# PrivateKey = <CLIENT_PRIVATE_KEY>
+# Address = 10.10.30.2/32
+# DNS = 10.10.20.10
+#
+# [Peer]
+# PublicKey = <SERVER_PUBLIC_KEY>
+# Endpoint = <GATEWAY_WAN_IP>:51820
+# AllowedIPs = 10.10.20.0/24, 10.10.30.0/24
+# PersistentKeepalive = 25

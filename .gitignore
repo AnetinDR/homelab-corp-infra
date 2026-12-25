@@ -1,0 +1,30 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+secrets/
+credentials*
+*.pem
+*.key
+*.p12
+*.pfx
+*.ovpn
+*.kdbx
+wg*.conf
+!wg*.conf.example
+
+# Databases & Logs
+*.db
+*.sqlite
+*.sqlite*
+*.log
+
+# Dependencies & Build Artifacts
+node_modules/
+__pycache__/
+.venv/
+dist/
+
+# OS / Editor files
+.DS_Store
+Thumbs.db

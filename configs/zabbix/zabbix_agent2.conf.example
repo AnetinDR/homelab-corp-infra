@@ -1,0 +1,17 @@
+# Sanitized Zabbix Agent 2 Configuration (/etc/zabbix/zabbix_agent2.conf)
+# Replace placeholders per host before restarting zabbix-agent2
+
+PidFile=/run/zabbix/zabbix_agent2.pid
+LogFile=/var/log/zabbix/zabbix_agent2.log
+LogFileSize=0
+
+# Passive & active checks point to the monitoring LXC (lab-mod)
+Server=<ZABBIX_SERVER_IP>
+ServerActive=<ZABBIX_SERVER_IP>
+
+# Must match the exact Host name configured in Zabbix UI
+Hostname=<UNIQUE_HOSTNAME>
+
+# Default plugin socket path
+ControlSocket=/run/zabbix/agent.sock
+Include=/etc/zabbix/zabbix_agent2.d/*.conf
