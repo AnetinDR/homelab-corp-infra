@@ -112,6 +112,18 @@ flowchart TD
 ### 5. Аппаратная диагностика железа (уровень инженера ЦОД)
 - Скрипт аудита (`scripts/hardware-audit.sh`): проверка SMART/износа NVMe (`smartctl`), слотов ECC-памяти (`dmidecode`), ошибок EDAC/ECC/MCE в `dmesg`, топологии NUMA (`lscpu`), скорости/дуплекса сетевой карты (`ethtool`) и доступности BMC/IPMI (`ipmitool`)
 
+### 6. Автоматическое размножение ВМ (Proxmox CLI)
+- **`scripts/pve-create-template.sh`:** собирает переиспользуемый «золотой образ» Debian 12 с Cloud-Init (`debian-12-generic-amd64.qcow2`, выбор `scsi0`/`sata0` и `virtio`/`e1000`, опциональный публичный SSH-ключ, режим `--dry-run`)
+- **`scripts/pve-clone-fleet.sh`:** массово клонирует `N` ВМ из шаблона (быстрый linked clone или `--full`), задаёт статические IP по порядку или DHCP через Cloud-Init, шлюз/DNS, увеличение диска, теги, автозапуск и проверяет конфликты VMID до старта
+- Для Windows-шаблонов перед `qm template` обязательно запускается `sysprep /generalize /oobe /shutdown`, чтобы у клонов были уникальные Machine SID в Active Directory
+
+```bash
+# Предпросмотр создания 3 ВМ со статическими IP (ничего не меняет)
+./scripts/pve-clone-fleet.sh --template 9000 --start-id 300 --count 3 --prefix app \
+  --ip-mode static --ip-base 10.10.20 --ip-start 50 --gateway 10.10.20.1 \
+  --dns 10.10.20.10 --dry-run
+```
+
 ---
 
 ## Скриншоты
@@ -151,7 +163,9 @@ homelab-corp-infra/
 ├── scripts/
 │   ├── backup-shares.ps1                 # Ночной скрипт бэкапа 3-2-1 (SYSTEM + SCP + ротация)
 │   ├── setup-gpo-soft-share.ps1          # Скрытая шара Soft$ для раскатки MSI через GPO
-│   └── hardware-audit.sh                 # Аудит железа: SMART / ECC / NUMA / ethtool / IPMI
+│   ├── hardware-audit.sh                 # Аудит железа: SMART / ECC / NUMA / ethtool / IPMI
+│   ├── pve-create-template.sh            # Сборка Cloud-Init шаблона Debian 12
+│   └── pve-clone-fleet.sh                # Массовое клонирование ВМ и Cloud-Init настройка
 └── docs/
     ├── troubleshooting.md                # 7 реальных разборов багов (на английском)
     └── screenshots/                      # Очищенные скриншоты UI, алертов, DR и железа

@@ -112,6 +112,18 @@ flowchart TD
 ### 5. Bare-Metal Datacenter Diagnostics
 - Repeatable audit script (`scripts/hardware-audit.sh`) verifying `smartctl` NVMe wear & thermals, `dmidecode` DIMM slots, `dmesg` ECC/EDAC/MCE events, `lscpu` NUMA topology, `ethtool` link speed/duplex, and optional `ipmitool` BMC/IPMI sensors
 
+### 6. Automated VM Provisioning (Proxmox CLI)
+- **`scripts/pve-create-template.sh`:** builds a reusable Debian 12 Cloud-Init Golden Template (`debian-12-generic-amd64.qcow2`, configurable `scsi0`/`sata0` and `virtio`/`e1000`, optional SSH `.pub` key, `--dry-run`)
+- **`scripts/pve-clone-fleet.sh`:** batch-clones `N` VMs from any Proxmox template (linked or `--full` clone) with sequential static IPs or DHCP, DNS/gateway Cloud-Init parameters, optional disk resize, tags, auto-start, and pre-flight VMID collision checks
+- Windows template reminder: always run `sysprep /generalize /oobe /shutdown` before `qm template` so cloned machines receive unique SIDs for Active Directory
+
+```bash
+# Preview cloning 3 VMs with sequential static IPs (no changes made)
+./scripts/pve-clone-fleet.sh --template 9000 --start-id 300 --count 3 --prefix app \
+  --ip-mode static --ip-base 10.10.20 --ip-start 50 --gateway 10.10.20.1 \
+  --dns 10.10.20.10 --dry-run
+```
+
 ---
 
 ## Screenshots
@@ -151,7 +163,9 @@ homelab-corp-infra/
 ├── scripts/
 │   ├── backup-shares.ps1                 # Nightly 3-2-1 backup script (SYSTEM + SCP + retention)
 │   ├── setup-gpo-soft-share.ps1          # Hidden Soft$ SMB share for GPO MSI deployment
-│   └── hardware-audit.sh                 # Bare-metal SMART / ECC / NUMA / ethtool / IPMI audit
+│   ├── hardware-audit.sh                 # Bare-metal SMART / ECC / NUMA / ethtool / IPMI audit
+│   ├── pve-create-template.sh            # Debian 12 Cloud-Init golden template builder
+│   └── pve-clone-fleet.sh                # Batch Proxmox VM cloning & Cloud-Init provisioning
 └── docs/
     ├── troubleshooting.md                # 7 real engineering post-mortems solved hands-on
     └── screenshots/                      # Sanitized UI, alert, DR, and hardware screenshots
