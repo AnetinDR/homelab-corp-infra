@@ -51,7 +51,7 @@ Every issue below occurred organically while building and operating this lab, an
 
 ## 6. Proxmox VE LLD False-Positive Alert Noise for Cold-Standby VMs
 
-- **Symptom:** After connecting all 3 Proxmox nodes via `Proxmox VE by HTTP`, Zabbix fired 12 alerts (`Not running` + `has been restarted (uptime < 10m)`) for 6 intentionally stopped VMs (`FORVER`, `RETAIL`, `BAZE`, `FOREV`, `BANKERIK`).
+- **Symptom:** After connecting all 3 Proxmox nodes via `Proxmox VE by HTTP`, Zabbix fired 12 alerts (`Not running` + `has been restarted (uptime < 10m)`) for 6 intentionally stopped VMs (6 cold-standby VMs across nodes 1–3).
 - **Root Cause:** Proxmox API reports `uptime = 0` for powered-off VMs, which satisfies Zabbix's `uptime < 10m` restart trigger alongside the `status <> "running"` trigger.
 - **Fix:** Used Zabbix 7.0 JSON-RPC API (`trigger.update`, `status: 1`) to selectively disable only those 12 LLD triggers while keeping all running VMs, LXCs, and hypervisor metrics fully monitored (`0` active problems across enabled triggers).
 
