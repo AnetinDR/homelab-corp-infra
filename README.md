@@ -1,5 +1,7 @@
 # Enterprise Homelab Infrastructure (`homelab-corp-infra`)
 
+🇬🇧 **English** | 🇷🇺 **[Русский](README.ru.md)**
+
 Hands-on corporate IT infrastructure built on **3 bare-metal Proxmox VE servers** (`144` CPU threads, `~470 GiB` DDR4 ECC RAM), simulating a real company network from scratch: isolated L2/L3 network segmentation, **Active Directory (`corp.local`)**, **DNS/DHCP/GPO**, hidden MSI software deployment, **WireGuard split-tunnel VPN**, automated **3-2-1 off-host backups with verified DR restore**, and **Zabbix 7.0 LTS** monitoring with agentless Proxmox API discovery, HTTP health checks, and **Telegram alerting**.
 
 > Built hands-on (no black-box automation) to mirror day-to-day **System Administrator**, **NOC / Monitoring Engineer**, **L1–L2 Support**, and **Datacenter (DC) Engineer** workflows.  
