@@ -2,7 +2,7 @@
 
 🇬🇧 **English** | 🇷🇺 **[Русский](README.ru.md)**
 
-Hands-on corporate IT infrastructure built on **3 bare-metal Proxmox VE servers** (`144` CPU threads, `~470 GiB` DDR4 ECC RAM), simulating a real company network from scratch: isolated L2/L3 network segmentation, **Active Directory (`corp.local`)**, **DNS/DHCP/GPO**, hidden MSI software deployment, **WireGuard split-tunnel VPN**, automated **3-2-1 off-host backups with verified DR restore**, and **Zabbix 7.0 LTS** monitoring with agentless Proxmox API discovery, HTTP health checks, and **Telegram alerting**.
+Hands-on corporate IT infrastructure built on **3 bare-metal Proxmox VE servers** (`144` CPU threads, `~470 GiB` DDR4 ECC RAM), simulating a real company network from scratch: isolated L2/L3 network segmentation, **Active Directory (`corp.local`)**, **DNS/DHCP/GPO**, hidden MSI software deployment, **WireGuard split-tunnel VPN**, automated **3-2-1 off-host backups with verified DR restore**, **Zabbix 7.0 LTS** monitoring with agentless Proxmox API discovery, HTTP health checks, and **Telegram alerting**, plus **VFIO PCIe GPU passthrough for on-premises LLM hosting**, **egress-isolated compute with ClamAV-scanned SMB staging**, and **least-privilege NFSv4.2 / Git-versioned knowledge storage**.
 
 > Built hands-on (no black-box automation) to mirror day-to-day **System Administrator**, **NOC / Monitoring Engineer**, **L1–L2 Support**, and **Datacenter (DC) Engineer** workflows.  
 > Companion self-hosted trainer app: [**OpsDojo**](https://github.com/AnetinDR/NECHIL)
@@ -29,6 +29,13 @@ flowchart TD
         OPS["OpsDojo Web App (VM 201)<br/>HTTP :8080/api/health"]
     end
 
+    subgraph AI_OPS["Private AI, Security Staging & Vault Services (vmbr0)"]
+        LLM["llm-polystrata (VM 107 — Ubuntu 22.04)<br/>GTX 1080 Ti VFIO + 64 GiB Pinned RAM<br/>On-Prem LLM :8080 + GPU Monitor :8090"]
+        FS["fileserver (LXC 106 — Debian 12)<br/>Samba SMB 3.0 (250 GiB NVMe)<br/>ClamAV 10-min Auto-Quarantine"]
+        AGT["hermes-brain (VM 501 — Ubuntu 22.04)<br/>Automation / AI Agent Runtime"]
+        VLT["obsidian-vault (VM 502 — Ubuntu 22.04)<br/>NFSv4.2 (rw + ro sub-mount) + SMB<br/>Daily Git Snapshots"]
+    end
+
     subgraph LAB["Isolated Corporate LAN (vmbr50: 10.10.20.0/24 — No Host IP, No Host NAT)"]
         GW["lab-gw (VM 210 — Debian 12)<br/>NAT (nftables) + WireGuard :51820<br/>Off-Host Backup Vault<br/>WAN 192.168.0.20 / LAN 10.10.20.1"]
         DC["lab-dc01 (VM 211 — Win Server 2025)<br/>AD DS (corp.local) + DNS + DHCP<br/>10.10.20.10"]
@@ -51,6 +58,8 @@ flowchart TD
     ZBX -- "Read-Only HTTP API (:8006) + ICMP" --> N3
     ZBX -- "Web Scenario (HTTP 200)" --> OPS
     ZBX -- "Webhook (via http_proxy)" --> TG
+    LLM -- "LAN-Isolated (SMB :445 only)" --> FS
+    AGT -- "NFSv4.2 (rw + ro protected subdir)" --> VLT
 ```
 
 ---
@@ -79,6 +88,15 @@ flowchart TD
 | `214` | `lab-mod` | LXC | Debian 12 | Zabbix 7.0.33 LTS, PostgreSQL, Nginx, PHP-FPM, Telegram Webhook | `vmbr0`: `192.168.0.206` / `vmbr50`: `10.10.20.30` |
 
 > **Isolation guarantee:** `vmbr50` has no physical uplink, no host IP, and no DHCP server on the gateway or home network (`vmbr0`). DHCP runs exclusively on `lab-dc01` inside `vmbr50`.
+
+### Private AI, Security Staging & Vault Services (`pve-node01` / `vmbr0`)
+
+| VMID | Hostname | Type | OS | Specs | Role / Services | IP |
+|---:|---|---|---|---|---|---|
+| `106` | `fileserver` | LXC | Debian 12 (unpriv) | 2 vCPU / 2.5 GiB / 250 GiB NVMe | Samba SMB 3.0 staging share + ClamAV 10-min auto-quarantine | `192.168.0.106` |
+| `107` | `llm-polystrata` | VM | Ubuntu 22.04.5 LTS | 32 vCPU (2×16 NUMA) / 64 GiB pinned / 120 GiB NVMe + GTX 1080 Ti (VFIO) | On-premises LLM inference (`:8080`), GPU monitor (`:8090`), egress LAN isolation | `192.168.0.107` |
+| `501` | `hermes-brain` | VM | Ubuntu 22.04.5 LTS | 4 vCPU / 8 GiB / 40 GiB NVMe | Automation / AI agent runtime (NFSv4.2 client with `ro` protected sub-mount) | `192.168.0.151` |
+| `502` | `obsidian-vault` | VM | Ubuntu 22.04.5 LTS | 2 vCPU / 4 GiB / 60 GiB NVMe | NFSv4.2 (`rw` + `ro` sub-mount) + SMB vault, daily Git snapshots | `192.168.0.152` |
 
 ---
 
@@ -124,6 +142,23 @@ flowchart TD
   --dns 10.10.20.10 --dry-run
 ```
 
+### 7. Bare-Metal PCIe GPU Passthrough (VFIO) & On-Premises LLM Inference
+- Enabled **Intel VT-d / IOMMU** (`intel_iommu=on`), loaded `vfio`, `vfio_iommu_type1`, `vfio_pci`, and `vfio_virqfd` at boot, blacklisted host `nvidia*`/`nouveau` drivers with `softdep ... pre: vfio-pci` ordering, and verified `vfio-pci` binding for both VGA and HDMI audio PCI functions (`configs/proxmox-vfio/vfio-gpu-passthrough.conf`)
+- Provisioned `llm-polystrata` (`VM 107`) on `q35` / OVMF UEFI with `numa: 1`, `cpu: host`, 32 vCPUs (`2×16`), and **`64 GiB` pinned RAM (`balloon: 0`)** on `120 GiB` NVMe (`discard=on,ssd=1`)
+- Passed through **NVIDIA GeForce GTX 1080 Ti (11 GiB VRAM)** via `hostpci0: 0000:84:00,pcie=1`, verified inside the guest via `nvidia-smi` (driver `580.196.07`, `10.9 / 11.3 GiB` VRAM active, `61°C`)
+- Deployed `polystrata-qwen4.service` (`systemd`, port `:8080`) serving **Qwen4-35B-A3B MoE (`Q4_K_M`, 128K context, `q8_0` KV cache)** alongside a lightweight GPU/LLM telemetry dashboard (`llm-dashboard.service`, port `:8090`)
+
+### 8. Workload Egress Isolation & Automated ClamAV Staging Server
+- Implemented stateful `iptables` egress isolation (`lan-isolate.service`, `configs/security/lan-isolate.sh`) on `VM 107`: the `LAN-ISOLATE` chain blocks outbound lateral movement to all RFC1918 and link-local ranges (`192.168.0.0/16`, `10.0.0.0/8`, `172.16.0.0/12`, `169.254.0.0/16`) while allowing loopback, `ESTABLISHED,RELATED`, and **only TCP `:445` (SMB)** to `fileserver` (`192.168.0.106`)
+- Provisioned unprivileged Debian 12 **`fileserver` (`LXC 106`)** with a `250 GiB` NVMe-backed Samba SMB 3.0 share (`/srv/projects`), mounted on `VM 107` via `cifs` with `x-systemd.automount`
+- Automated anti-malware scanning (`scripts/clamav-scan-quarantine.sh`) triggered every **10 minutes** via `systemd` timer (`clamav-projects-scan.timer`), executing `clamdscan --multiscan --fdpass --infected --move=...` into a `chmod 700` quarantine directory with structured logging
+
+### 9. Least-Privilege NFSv4.2 / SMB Storage & Automated Git Snapshots
+- Separated the automation/AI agent runtime (`VM 501` `hermes-brain`) from the persistent knowledge vault (`VM 502` `obsidian-vault`) using Cloud-Init Ubuntu 22.04.5 VMs (`onboot: 1`, key-only SSH) and decommissioned legacy `VM 105`
+- Configured **NFSv4.2 exports** (`configs/storage/exports.example`) using `all_squash` (`anonuid=1000,anongid=1000`) with a **kernel-enforced read-only (`ro`) sub-mount** so the agent runtime cannot modify protected subdirectories even if compromised
+- Restricted Samba access with explicit subnet ACLs (`hosts allow = 192.168.0. 127.0.0.1`, `hosts deny = 0.0.0.0/0`, `guest ok = no`)
+- Added **daily automated Git snapshots** (`0 4 * * *`, `scripts/vault-git-snapshot.sh`) that commit versioned backups only when file changes are detected
+
 ---
 
 ## Screenshots
@@ -155,17 +190,25 @@ homelab-corp-infra/
 │   ├── gateway/
 │   │   ├── nftables.conf                 # Isolated LAN NAT masquerade rules
 │   │   └── wg0.conf.example              # Sanitized WireGuard server + split-tunnel client template
+│   ├── proxmox-vfio/
+│   │   └── vfio-gpu-passthrough.conf     # Intel VT-d / VFIO GPU passthrough & VM reference
+│   ├── security/
+│   │   └── lan-isolate.sh                # Stateful iptables egress isolation script (SMB :445 only)
 │   ├── ssh/
 │   │   └── 01-hardening.conf             # Key-only SSH hardening drop-in
+│   ├── storage/
+│   │   └── exports.example               # Least-privilege NFSv4.2 (rw + ro sub-mount) & SMB template
 │   └── zabbix/
 │       ├── zabbix_agent2.conf.example    # Sanitized Zabbix Agent 2 template
 │       └── telegram-webhook-notes.md     # Zabbix 7.0 http_proxy & Proxmox API token notes
 ├── scripts/
 │   ├── backup-shares.ps1                 # Nightly 3-2-1 backup script (SYSTEM + SCP + retention)
+│   ├── clamav-scan-quarantine.sh         # 10-min ClamAV multiscan with quarantine & logging
 │   ├── setup-gpo-soft-share.ps1          # Hidden Soft$ SMB share for GPO MSI deployment
 │   ├── hardware-audit.sh                 # Bare-metal SMART / ECC / NUMA / ethtool / IPMI audit
 │   ├── pve-create-template.sh            # Debian 12 Cloud-Init golden template builder
-│   └── pve-clone-fleet.sh                # Batch Proxmox VM cloning & Cloud-Init provisioning
+│   ├── pve-clone-fleet.sh                # Batch Proxmox VM cloning & Cloud-Init provisioning
+│   └── vault-git-snapshot.sh             # Daily idempotent Git snapshot script for knowledge vault
 └── docs/
     ├── troubleshooting.md                # 7 real engineering post-mortems solved hands-on
     └── screenshots/                      # Sanitized UI, alert, DR, and hardware screenshots

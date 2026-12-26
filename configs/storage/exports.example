@@ -1,0 +1,27 @@
+# Least-Privilege NFSv4.2 & Samba Storage Template
+# Separates the automation/agent runtime VM (192.168.0.151) from the vault VM (192.168.0.152).
+# Protected subdirectories are kernel-enforced read-only (ro) at the NFS server level.
+
+# --- /etc/exports (on vault VM: 192.168.0.152) ---
+# Apply changes with: exportfs -ra
+/srv/vault 192.168.0.151(rw,sync,no_subtree_check,all_squash,anonuid=1000,anongid=1000)
+/srv/vault/private 192.168.0.151(ro,sync,no_subtree_check,all_squash,anonuid=1000,anongid=1000)
+
+# --- /etc/fstab (on automation/agent VM: 192.168.0.151) ---
+# 192.168.0.152:/srv/vault         /srv/second-brain         nfs defaults,_netdev,nofail 0 0
+# 192.168.0.152:/srv/vault/private /srv/second-brain/private nfs ro,defaults,_netdev,nofail 0 0
+
+# --- /etc/samba/smb.conf snippet (on vault VM: 192.168.0.152) ---
+# [vault]
+#    comment = Knowledge Vault Share
+#    path = /srv/vault
+#    browseable = yes
+#    read only = no
+#    guest ok = no
+#    valid users = <VAULT_USER>
+#    force user = <VAULT_USER>
+#    force group = <VAULT_USER>
+#    create mask = 0664
+#    directory mask = 0775
+#    hosts allow = 192.168.0. 127.0.0.1
+#    hosts deny = 0.0.0.0/0

@@ -2,7 +2,7 @@
 
 🇬🇧 **[English](README.md)** | 🇷🇺 **Русский**
 
-Практическая корпоративная IT-инфраструктура, развёрнутая вручную на **3 физических серверах Proxmox VE** (`144` потока CPU, `~470 GiB` DDR4 ECC RAM). Стенд полностью моделирует реальную сеть компании: изолированную L2/L3-сегментацию, **Active Directory (`corp.local`)**, **DNS / DHCP / GPO**, тихую установку софта (`.msi`) через скрытую шару, **WireGuard split-tunnel VPN**, автоматические **бэкапы 3-2-1 с проверенным восстановлением (DR)** и **Zabbix 7.0 LTS** с безагентным мониторингом Proxmox по API, HTTP-проверками и **алертами в Telegram**.
+Практическая корпоративная IT-инфраструктура, развёрнутая вручную на **3 физических серверах Proxmox VE** (`144` потока CPU, `~470 GiB` DDR4 ECC RAM). Стенд полностью моделирует реальную сеть компании: изолированную L2/L3-сегментацию, **Active Directory (`corp.local`)**, **DNS / DHCP / GPO**, тихую установку софта (`.msi`) через скрытую шару, **WireGuard split-tunnel VPN**, автоматические **бэкапы 3-2-1 с проверенным восстановлением (DR)**, **Zabbix 7.0 LTS** с безагентным мониторингом Proxmox по API, HTTP-проверками и **алертами в Telegram**, а также **проброс GPU (VFIO PCIe) для локальной LLM**, **egress-изолированный контур с ClamAV-сканированием SMB-шары** и **хранилище знаний на NFSv4.2 с правами минимальных привилегий и Git-снапшотами**.
 
 > Всё настроено вручную (без «чёрных ящиков» и автоскриптов), чтобы отработать ежедневные задачи **системного администратора**, **NOC-инженера (мониторинг)**, **специалиста поддержки L1–L2** и **инженера ЦОД**.  
 > Сопутствующий self-hosted тренажёр: [**OpsDojo**](https://github.com/AnetinDR/NECHIL)
@@ -29,6 +29,13 @@ flowchart TD
         OPS["OpsDojo Web App (VM 201)<br/>HTTP :8080/api/health"]
     end
 
+    subgraph AI_OPS["Локальный AI, безопасный файлообмен и хранилище знаний (vmbr0)"]
+        LLM["llm-polystrata (VM 107 — Ubuntu 22.04)<br/>GTX 1080 Ti VFIO + 64 GiB Pinned RAM<br/>On-Prem LLM :8080 + GPU Monitor :8090"]
+        FS["fileserver (LXC 106 — Debian 12)<br/>Samba SMB 3.0 (250 GiB NVMe)<br/>ClamAV 10-min Auto-Quarantine"]
+        AGT["hermes-brain (VM 501 — Ubuntu 22.04)<br/>Automation / AI Agent Runtime"]
+        VLT["obsidian-vault (VM 502 — Ubuntu 22.04)<br/>NFSv4.2 (rw + ro sub-mount) + SMB<br/>Daily Git Snapshots"]
+    end
+
     subgraph LAB["Изолированная корпоративная сеть (vmbr50: 10.10.20.0/24 — без IP и NAT на хосте)"]
         GW["lab-gw (VM 210 — Debian 12)<br/>NAT (nftables) + WireGuard :51820<br/>Хранилище бэкапов<br/>WAN 192.168.0.20 / LAN 10.10.20.1"]
         DC["lab-dc01 (VM 211 — Win Server 2025)<br/>AD DS (corp.local) + DNS + DHCP<br/>10.10.20.10"]
@@ -51,6 +58,8 @@ flowchart TD
     ZBX -- "Read-Only HTTP API (:8006) + ICMP" --> N3
     ZBX -- "Web Scenario (HTTP 200)" --> OPS
     ZBX -- "Webhook (через http_proxy)" --> TG
+    LLM -- "LAN-изоляция (только SMB :445)" --> FS
+    AGT -- "NFSv4.2 (rw + ro защищённый каталог)" --> VLT
 ```
 
 ---
@@ -79,6 +88,15 @@ flowchart TD
 | `214` | `lab-mod` | LXC | Debian 12 | Zabbix 7.0.33 LTS, PostgreSQL, Nginx, PHP-FPM, Telegram Webhook | `vmbr0`: `192.168.0.206` / `vmbr50`: `10.10.20.30` |
 
 > **Гарантия изоляции:** мост `vmbr50` не привязан к физическому порту, не имеет IP на хосте и не раздаёт DHCP в домашней сети (`vmbr0`). DHCP работает исключительно на `lab-dc01` внутри `vmbr50`.
+
+### Локальный AI, безопасный файлообмен и хранилище знаний (`pve-node01` / `vmbr0`)
+
+| VMID | Имя хоста | Тип | ОС | Ресурсы | Роль / сервисы | IP |
+|---:|---|---|---|---|---|---|
+| `106` | `fileserver` | LXC | Debian 12 (unpriv) | 2 vCPU / 2.5 GiB / 250 GiB NVMe | Samba SMB 3.0 staging-шара + ClamAV автокарантин раз в 10 мин | `192.168.0.106` |
+| `107` | `llm-polystrata` | VM | Ubuntu 22.04.5 LTS | 32 vCPU (2×16 NUMA) / 64 GiB pinned / 120 GiB NVMe + GTX 1080 Ti (VFIO) | Локальный инференс LLM (`:8080`), мониторинг GPU (`:8090`), egress-изоляция LAN | `192.168.0.107` |
+| `501` | `hermes-brain` | VM | Ubuntu 22.04.5 LTS | 4 vCPU / 8 GiB / 40 GiB NVMe | Среда автоматизации / AI-агента (NFSv4.2 клиент с `ro` подкаталогом) | `192.168.0.151` |
+| `502` | `obsidian-vault` | VM | Ubuntu 22.04.5 LTS | 2 vCPU / 4 GiB / 60 GiB NVMe | NFSv4.2 (`rw` + `ro` подкаталог) + SMB хранилище, ежедневные Git-снапшоты | `192.168.0.152` |
 
 ---
 
@@ -124,6 +142,23 @@ flowchart TD
   --dns 10.10.20.10 --dry-run
 ```
 
+### 7. Проброс GPU по PCIe (VFIO) и локальный сервер LLM
+- На гипервизоре включён **Intel VT-d / IOMMU** (`intel_iommu=on`), загружены модули `vfio`, `vfio_iommu_type1`, `vfio_pci`, `vfio_virqfd`, добавлены blacklist-правила для хостовых драйверов `nvidia*`/`nouveau` с `softdep ... pre: vfio-pci` и проверена привязка `vfio-pci` к функциям VGA и HDMI Audio (`configs/proxmox-vfio/vfio-gpu-passthrough.conf`)
+- Развёрнута ВМ `llm-polystrata` (`VM 107`) на `q35` / OVMF UEFI с `numa: 1`, `cpu: host`, 32 vCPU (`2×16`), **`64 GiB` фиксированной RAM (`balloon: 0`)** и диском `120 GiB` NVMe (`discard=on,ssd=1`)
+- Видеокарта **NVIDIA GeForce GTX 1080 Ti (11 GiB VRAM)** проброшена через `hostpci0: 0000:84:00,pcie=1`, проверена внутри гостевой ОС через `nvidia-smi` (драйвер `580.196.07`, активно `10.9 / 11.3 GiB` VRAM, `61°C`)
+- Настроен сервис `polystrata-qwen4.service` (`systemd`, порт `:8080`) для модели **Qwen4-35B-A3B MoE (`Q4_K_M`, контекст 128K, KV-кэш `q8_0`)** и лёгкий дашборд телеметрии GPU/LLM (`llm-dashboard.service`, порт `:8090`)
+
+### 8. Исходящая изоляция сети (egress firewall) и файловый сервер с ClamAV
+- На `VM 107` настроена stateful `iptables`-изоляция (`lan-isolate.service`, `configs/security/lan-isolate.sh`): цепочка `LAN-ISOLATE` блокирует исходящие соединения к приватным подсетям RFC1918 и link-local (`192.168.0.0/16`, `10.0.0.0/8`, `172.16.0.0/12`, `169.254.0.0/16`), разрешая только loopback, `ESTABLISHED,RELATED` и **исключительно TCP `:445` (SMB)** до `fileserver` (`192.168.0.106`)
+- Поднят непривилегированный LXC-контейнер Debian 12 **`fileserver` (`LXC 106`)** с Samba SMB 3.0 шарой на `250 GiB` NVMe (`/srv/projects`), подключённой на `VM 107` через `cifs` и `x-systemd.automount`
+- Автоматизирована антивирусная проверка (`scripts/clamav-scan-quarantine.sh`): `systemd`-таймер (`clamav-projects-scan.timer`) каждые **10 минут** запускает `clamdscan --multiscan --fdpass --infected --move=...` с переносом угроз в карантин (`chmod 700`) и записью событий в лог
+
+### 9. Хранилище NFSv4.2 / SMB по принципу минимальных привилегий и Git-снапшоты
+- Среда автоматизации / AI-агента (`VM 501` `hermes-brain`) отделена на уровне отдельной ВМ от хранилища знаний (`VM 502` `obsidian-vault`) — обе ВМ созданы из Cloud-Init Ubuntu 22.04.5 (`onboot: 1`, вход только по SSH-ключу), устаревшая `VM 105` выведена из эксплуатации
+- Настроены экспорты **NFSv4.2** (`configs/storage/exports.example`) с `all_squash` (`anonuid=1000,anongid=1000`) и **принудительным `ro`-подкаталогом на уровне ядра сервера**, защищающим чувствительные папки от перезаписи агентом
+- Доступ по Samba ограничен явным списком подсетей (`hosts allow = 192.168.0. 127.0.0.1`, `hosts deny = 0.0.0.0/0`, `guest ok = no`)
+- Включены **ежедневные Git-снапшоты** (`0 4 * * *`, `scripts/vault-git-snapshot.sh`), фиксирующие историю изменений только при наличии правок
+
 ---
 
 ## Скриншоты
@@ -155,17 +190,25 @@ homelab-corp-infra/
 │   ├── gateway/
 │   │   ├── nftables.conf                 # Правила NAT (masquerade) для изолированной сети
 │   │   └── wg0.conf.example              # Шаблон WireGuard сервера и split-tunnel клиента
+│   ├── proxmox-vfio/
+│   │   └── vfio-gpu-passthrough.conf     # Конфигурация Intel VT-d / VFIO проброса GPU и ВМ
+│   ├── security/
+│   │   └── lan-isolate.sh                # Stateful iptables egress-изоляция (только SMB :445)
 │   ├── ssh/
 │   │   └── 01-hardening.conf             # Усиление SSH (вход только по ключам)
+│   ├── storage/
+│   │   └── exports.example               # Шаблон NFSv4.2 (rw + ro подкаталог) и ACL для Samba
 │   └── zabbix/
 │       ├── zabbix_agent2.conf.example    # Шаблон конфигурации Zabbix Agent 2
 │       └── telegram-webhook-notes.md     # Заметки по http_proxy и Proxmox API в Zabbix 7.0
 ├── scripts/
 │   ├── backup-shares.ps1                 # Ночной скрипт бэкапа 3-2-1 (SYSTEM + SCP + ротация)
+│   ├── clamav-scan-quarantine.sh         # ClamAV multiscan раз в 10 мин с автокарантином
 │   ├── setup-gpo-soft-share.ps1          # Скрытая шара Soft$ для раскатки MSI через GPO
 │   ├── hardware-audit.sh                 # Аудит железа: SMART / ECC / NUMA / ethtool / IPMI
 │   ├── pve-create-template.sh            # Сборка Cloud-Init шаблона Debian 12
-│   └── pve-clone-fleet.sh                # Массовое клонирование ВМ и Cloud-Init настройка
+│   ├── pve-clone-fleet.sh                # Массовое клонирование ВМ и Cloud-Init настройка
+│   └── vault-git-snapshot.sh             # Ежедневный идемпотентный Git-снапшот хранилища
 └── docs/
     ├── troubleshooting.md                # 7 реальных разборов багов (на английском)
     └── screenshots/                      # Очищенные скриншоты UI, алертов, DR и железа
